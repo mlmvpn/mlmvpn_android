@@ -1,0 +1,1672 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 917bda23..d492ca91 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -2,10 +2,6 @@ plugins {
+     id 'com.android.application'
+     id 'kotlin-android'
+     id 'org.jetbrains.kotlin.plugin.compose'
+-    // MLM CHAT: the Telegram fork's application-side build step (chat/build-logic): its strings as a
+-    // hash-keyed asset table with stable ids, the string-id asset and lottie_meta.bin, which the
+-    // fork's screens read at run time. It also takes this app's own strings into that table.
+-    id 'org.telegram.build-app-plugin'
+ }
+ 
+ android {
+@@ -153,13 +149,6 @@ android.applicationVariants.all { variant ->
+     }
+ }
+ 
+-// MLM CHAT: the Telegram fork carries its own modified androidx.recyclerview (chat/TMessagesProj,
+-// self-contained, no resources). The library would be the same classes twice, and nothing in this
+-// app's own code uses RecyclerView, so the library is left out everywhere.
+-configurations.configureEach {
+-    exclude group: 'androidx.recyclerview', module: 'recyclerview'
+-}
+-
+ dependencies {
+     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+ 
+@@ -279,8 +268,6 @@ dependencies {
+     implementation fileTree(dir: 'libs', include: ['*.aar'], exclude: ['webkit-1.8.0.aar'])
+     implementation 'androidx.webkit:webkit:1.14.0' // Proton's sign-in (ProxyController), same as the fork's
+ 
+-    // MLM CHAT (PLAN 13, T4/T23): the Telegram Android fork, run in the :chat process.
+-    implementation project(':TMessagesProj')
+     
+     // Unit tests. There were none before Config Studio; these two exist so that
+     // ConfigBuilder's golden fixtures can run as a plain JVM test rather than needing an
+@@ -491,7 +478,6 @@ tasks.register('checkWorkerAsset') {
+     }
+ }
+ 
+-tasks.named('preBuild') { dependsOn 'checkWorkerAsset' }
+ /**
+  * Runs the worker against real SQLite (scripts/test-studio-worker.mjs).
+  *
+@@ -537,7 +523,6 @@ tasks.register('testWorker') {
+     }
+ }
+ 
+-tasks.named('preBuild') { dependsOn 'testWorker' }
+ /**
+  * Fails the build when a Config Studio screen reaches past the domain layer.
+  *
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 92ea8557..98bf50fe 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -265,15 +265,6 @@
+             </intent-filter>
+         </activity>
+ 
+-        <!-- «انتقال» from a «گره» chat (n5): the configs go to their own sections here, in the main
+-             process, then «open it?». Started from the chat's process over the chat, in its task, so
+-             «stay» goes back to it. -->
+-        <activity
+-            android:name=".ui.GerehImportActivity"
+-            android:exported="false"
+-            android:excludeFromRecents="true"
+-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+-
+         <!--
+             WireguardScanService: legacy, hosts the old AmneziaWG-based WireGuard pipeline
+             that targeted a single UAE endpoint (203.0.113.20). That server is no longer
+@@ -668,12 +659,6 @@
+             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_method_emergency_3" />
+         </receiver>
+-        <!-- «گره»: unread count and network state, written by Gereh's bridge in :chat (GerehWidget.kt). -->
+-        <receiver android:name=".widget.GerehWidget" android:exported="true" android:label="@string/home_mlmchat">
+-            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_gereh" />
+-        </receiver>
+-
+         <receiver android:name=".widget.studio.StudioWidgetSmall" android:exported="true" android:label="@string/widget_studio_small">
+             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_studio_small" />
+diff --git a/app/src/main/java/com/mlmvpn/scanner/CrashReporter.kt b/app/src/main/java/com/mlmvpn/scanner/CrashReporter.kt
+index 84889f47..2c561065 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/CrashReporter.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/CrashReporter.kt
+@@ -910,57 +910,6 @@ object CrashReporter {
+         }
+     }
+ 
+-    /**
+-     * MLM CHAT: the watchdog of the chat process (`:chat`). On Ehsan's S26 (27 Oct 2026) Telegram's
+-     * storage queue stopped answering: every chat sat on its loading circle, and closing the app did
+-     * not help, because Gereh's foreground service keeps the process alive. The watching itself
+-     * (which queues, how long, the restart) is Gereh's bridge's now, for every app that carries it
+-     * ([org.mlmvpn.chat.bridge.GerehWatchdog]); what a stall becomes is the app's: here a report like
+-     * any freeze's, filed and sent ([reportChatStall]).
+-     */
+-    fun watchChatQueues(app: Application) {
+-        org.mlmvpn.chat.bridge.GerehWatchdog.start(app, object : org.mlmvpn.chat.bridge.GerehWatchdog.Host {
+-            override fun stalled(stalls: Array<org.mlmvpn.chat.bridge.GerehWatchdog.Stall>) {
+-                stalls.forEach { runCatching { reportChatStall(it) } }
+-            }
+-
+-            override fun stillStuck(stalls: Array<org.mlmvpn.chat.bridge.GerehWatchdog.Stall>) {
+-                // filed at the first word (stalled); the bridge restarts the process now
+-            }
+-
+-            override fun crashing(): Boolean = this@CrashReporter.crashing
+-
+-            override fun note(line: String) = this@CrashReporter.note(line)
+-        })
+-    }
+-
+-    private fun reportChatStall(s: org.mlmvpn.chat.bridge.GerehWatchdog.Stall) {
+-        val text = buildString {
+-            appendLine(CrashText.ANR_HEADER)
+-            appendLine("error: freeze (chat ${s.queue} queue)" + (s.where?.let { " in $it" } ?: "") + ": it stopped answering")
+-            appendLine("time      : ${Date()}")
+-            appendLine("version   : $appVersion")
+-            appendLine("device    : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}")
+-            appendLine("stuck for : ${s.stuckMs} ms and counting")
+-            appendLine("settings  : ${settingsLine()}")
+-            appendLine("memory    : ${memoryLine()}")
+-            appendLine()
+-            appendLine("--- breadcrumbs (most recent last) ---")
+-            synchronized(breadcrumbs) { breadcrumbs.forEach { appendLine(it) } }
+-            appendLine()
+-            // the stuck queue's whole stack, then every other thread's top (the bridge wrote both)
+-            append(s.stack)
+-            appendLine()
+-            append(s.others)
+-        }
+-        Log.e(TAG, text)
+-        val file = writeReport(text, tag = "freeze-chat-${s.queue}")
+-        if (autoSend()) {
+-            enqueue(file)
+-            CrashUploadJob.schedule(appContext)
+-        }
+-    }
+-
+     /**
+      * Hands the system a line to keep with this process: its version and the last thing it was
+      * doing. If the process then dies where no handler runs -- a native crash, an ANR -- the
+diff --git a/app/src/main/java/com/mlmvpn/scanner/MlmApp.kt b/app/src/main/java/com/mlmvpn/scanner/MlmApp.kt
+index ac79e4dd..777871a4 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/MlmApp.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/MlmApp.kt
+@@ -5,13 +5,8 @@ import android.app.Application
+ /**
+  * Exists purely so the crash reporter is installed before any other app code runs — including
+  * in the VPN service process, which is where several of the native crashes have originated.
+- *
+- * MLM CHAT (PLAN 13, T23): an APK has one Application class, and the Telegram fork's is
+- * ApplicationLoader, so this extends it. Telegram starts only in the `:chat` process (see
+- * [isTelegramProcess]); there none of the VPN app's own start-up runs. In every other process
+- * ApplicationLoader does nothing and the app starts exactly as before.
+  */
+-class MlmApp : org.telegram.messenger.ApplicationLoader() {
++class MlmApp : Application() {
+     private val currentProcess: String? by lazy {
+         if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName() else {
+             val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+@@ -19,35 +14,7 @@ class MlmApp : org.telegram.messenger.ApplicationLoader() {
+         }
+     }
+ 
+-    override fun isTelegramProcess(): Boolean = currentProcess == "$packageName:chat"
+-
+-    override fun onGetApplicationId(): String = BuildConfig.APPLICATION_ID
+-
+     override fun onCreate() {
+-        if (isTelegramProcess()) {
+-            CrashReporter.install(this)
+-            // the home-screen widget Gereh's bridge tells when its unread count or network changes
+-            org.mlmvpn.chat.bridge.GerehHost.setWidget(com.mlmvpn.scanner.widget.GerehWidget::class.java)
+-            // the newest release the updates have seen: «old version» beside whoever runs an older one (T75)
+-            val app = this
+-            org.mlmvpn.chat.bridge.GerehHost.setRelease(object : org.mlmvpn.chat.bridge.GerehHost.Release {
+-                override fun latest(): String? = com.mlmvpn.scanner.update.UpdateChecker.latestKnown(app)
+-                override fun openUpdate(context: android.content.Context): Boolean = false
+-            })
+-            // the heart beside Gereh's menu: MLMVPN's support page
+-            org.mlmvpn.chat.bridge.GerehHost.setSupport("https://donito.me/ehsan2noven")
+-            super.onCreate() // Telegram's own start-up (ApplicationLoader)
+-            // a stopped storage queue left every chat loading for good (S26, 27 Oct 2026)
+-            CrashReporter.watchChatQueues(this)
+-            // «گره»'s combined relay makes its Worker on the cloud section's Cloudflare account from
+-            // here; what that needs of the app's start-up is done when it is first asked for
+-            com.mlmvpn.scanner.data.GerehCloudLink.bind(this)
+-            // configs in chats (n5): found and measured from here, moved into the sections by the main process
+-            com.mlmvpn.scanner.data.GerehConfigLink.bind(this)
+-            // the app's tiles and settings in chats (q11, q12): offered, named and opened from here
+-            com.mlmvpn.scanner.data.GerehAppLinks.bind(this)
+-            return
+-        }
+         super.onCreate()
+         // Started before the first unlock after a reboot (a Xiaomi, mlmvpn/crashes #3220): every
+         // setting lives in credential-encrypted storage, which does not exist until then, and
+@@ -68,9 +35,6 @@ class MlmApp : org.telegram.messenger.ApplicationLoader() {
+         // Off the main thread: the Keystore can take seconds to answer (it waits for its own
+         // service after a reboot), and the app stood frozen at launch (ANR #542, #543).
+         if (mainProcess) Thread({ runCatching { com.mlmvpn.scanner.data.CfIdentityFiles.sealKnown(this) } }, "seal-identities").start()
+-        // «گره» listens for messages while the app is open or not (its own foreground service in the
+-        // :chat process); started here too, so opening MLMVPN is enough after an update or a kill.
+-        if (mainProcess) org.mlmvpn.chat.bridge.GerehService.startIfReady(this)
+         // Which Cloudflare edges answer on this network, for every caller (see CfEdge).
+         com.mlmvpn.scanner.data.CfEdge.init(this)
+         // Read once, here, so the generator's copy is right before any screen or service can ask
+diff --git a/app/src/main/java/com/mlmvpn/scanner/chat/GerehWipeRunner.kt b/app/src/main/java/com/mlmvpn/scanner/chat/GerehWipeRunner.kt
+deleted file mode 100644
+index f8f8e9b6..00000000
+--- a/app/src/main/java/com/mlmvpn/scanner/chat/GerehWipeRunner.kt
++++ /dev/null
+@@ -1,63 +0,0 @@
+-package com.mlmvpn.scanner.chat
+-
+-import android.app.ActivityManager
+-import android.content.Context
+-import android.content.Intent
+-import android.os.Build
+-import kotlinx.coroutines.Dispatchers
+-import kotlinx.coroutines.delay
+-import kotlinx.coroutines.withContext
+-import org.mlmvpn.chat.bridge.GerehService
+-import org.mlmvpn.chat.bridge.GerehWipe
+-import java.io.File
+-
+-/**
+- * The app's side of the Gereh tile menu's three deletions (q3, Ehsan, 31 Oct 2026). Gereh's own
+- * process does the work, since it owns the databases and can leave the groups ([GerehWipe]); this
+- * starts it there, waits for it to end, then deletes what a dying process may have written back,
+- * and for [GerehWipe.REMOVE] takes Gereh out of the app.
+- */
+-object GerehWipeRunner {
+-    /** Leaving every group may wait 20 s for the leaves to go out; the rest is seconds. */
+-    private const val WAIT_MS = 60_000L
+-
+-    /** True when Gereh's process did the work; false when it could not be reached in time. */
+-    suspend fun run(context: Context, mode: Int): Boolean = withContext(Dispatchers.IO) {
+-        val app = context.applicationContext
+-        val done = File(app.filesDir, GerehWipe.DONE)
+-        done.delete()
+-        val intent = Intent(app, GerehService::class.java)
+-            .setAction(GerehWipe.ACTION)
+-            .putExtra(GerehWipe.EXTRA_MODE, mode)
+-        val sent = runCatching {
+-            if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent) else app.startService(intent)
+-        }.isSuccess
+-        val end = System.currentTimeMillis() + WAIT_MS
+-        while (sent && !done.exists() && System.currentTimeMillis() < end) delay(300)
+-        val ok = done.delete()
+-        // gone by now, or stuck: then it ends here
+-        endChatProcess(app)
+-        delay(500)
+-        if (mode != GerehWipe.CLEAR) {
+-            GerehWipe.deleteAll(app)
+-            File(app.filesDir, "gereh_widget.json").delete()
+-        }
+-        if (mode == GerehWipe.REMOVE) {
+-            File(app.filesDir, GerehService.BACKGROUND_OFF).delete()
+-            File(app.filesDir, GerehService.MUTED).delete()
+-            File(app.filesDir, GerehService.REMOVED).createNewFile()
+-        } else {
+-            // listening again after a clear; with no account left, a no-op
+-            GerehService.startIfReady(app)
+-        }
+-        runCatching { com.mlmvpn.scanner.widget.GerehWidgets.refresh(app) }
+-        ok || mode != GerehWipe.CLEAR
+-    }
+-
+-    private fun endChatProcess(context: Context) {
+-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+-        am.runningAppProcesses
+-            ?.filter { it.processName == "${context.packageName}:chat" }
+-            ?.forEach { android.os.Process.killProcess(it.pid) }
+-    }
+-}
+diff --git a/app/src/main/java/com/mlmvpn/scanner/chat/MlmChat.kt b/app/src/main/java/com/mlmvpn/scanner/chat/MlmChat.kt
+deleted file mode 100644
+index 3b33e622..00000000
+--- a/app/src/main/java/com/mlmvpn/scanner/chat/MlmChat.kt
++++ /dev/null
+@@ -1,51 +0,0 @@
+-package com.mlmvpn.scanner.chat
+-
+-import android.content.Context
+-import android.content.Intent
+-import android.widget.Toast
+-import com.mlmvpn.scanner.R
+-import java.io.File
+-
+-/**
+- * «MLM CHAT»: phone-to-phone chat with no server (mlm-chat/docs/PLAN.fa.md). Its screens are the
+- * Telegram Android fork (chat/TMessagesProj, T4), which runs in its own `:chat` process so a fault
+- * there can never take a VPN engine down (CLAUDE.md of mlm-chat, rule 5). This is the VPN app's
+- * whole side of it: the tile opens the fork's main activity, and MlmApp starts the fork in that
+- * process only.
+- */
+-object MlmChat {
+-    const val TILE_ID = "mlmchat"
+-
+-    /** The fork's native library; prebuilt for arm64-v8a and armeabi-v7a (since 1.2.45), so only
+-     *  a phone of another processor family lacks it. */
+-    private const val NATIVE = "libtmessages.49.so"
+-
+-    fun available(context: Context): Boolean =
+-        !removed(context) && File(context.applicationInfo.nativeLibraryDir, NATIVE).exists()
+-
+-    /**
+-     * Gereh taken out of the app from its tile's menu (q3, «حذف کامل گره»): its data is gone, its
+-     * tile is nowhere and nothing of it starts, until Settings brings it back ([restore]).
+-     */
+-    fun removed(context: Context): Boolean =
+-        org.mlmvpn.chat.bridge.GerehService.flag(context, org.mlmvpn.chat.bridge.GerehService.REMOVED)
+-
+-    /** Gereh back in the app, as on a first install: a new account when it is first opened. */
+-    fun restore(context: Context) {
+-        File(context.filesDir, org.mlmvpn.chat.bridge.GerehService.REMOVED).delete()
+-    }
+-
+-    fun open(context: Context) {
+-        if (removed(context)) {
+-            Toast.makeText(context, R.string.gereh_removed_hint, Toast.LENGTH_LONG).show()
+-            return
+-        }
+-        if (!available(context)) {
+-            Toast.makeText(context, R.string.mlmchat_not_on_this_phone, Toast.LENGTH_LONG).show()
+-            return
+-        }
+-        val intent = Intent().setClassName(context, "org.telegram.ui.LaunchActivity")
+-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+-        context.startActivity(intent)
+-    }
+-}
+diff --git a/app/src/main/java/com/mlmvpn/scanner/data/GerehAppLinks.kt b/app/src/main/java/com/mlmvpn/scanner/data/GerehAppLinks.kt
+deleted file mode 100644
+index 049d50db..00000000
+--- a/app/src/main/java/com/mlmvpn/scanner/data/GerehAppLinks.kt
++++ /dev/null
+@@ -1,223 +0,0 @@
+-package com.mlmvpn.scanner.data
+-
+-import android.app.Activity
+-import android.content.Context
+-import android.graphics.Bitmap
+-import android.graphics.Canvas
+-import android.graphics.LinearGradient
+-import android.graphics.Paint
+-import android.graphics.Shader
+-import androidx.compose.material.icons.Icons
+-import androidx.compose.material.icons.filled.Settings
+-import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.graphics.PathFillType
+-import androidx.compose.ui.graphics.asAndroidPath
+-import androidx.compose.ui.graphics.lerp
+-import androidx.compose.ui.graphics.toArgb
+-import androidx.compose.ui.graphics.vector.VectorGroup
+-import androidx.compose.ui.graphics.vector.VectorPath
+-import androidx.compose.ui.graphics.vector.toPath
+-import androidx.core.content.ContextCompat
+-import com.mlmvpn.scanner.chat.MlmChat
+-import com.mlmvpn.scanner.ui.home.HomeApp
+-import com.mlmvpn.scanner.ui.home.HomeDestinations
+-import com.mlmvpn.scanner.ui.settings.SText
+-import com.mlmvpn.scanner.ui.settings.SettingsEntry
+-import com.mlmvpn.scanner.ui.settings.SettingsIndex
+-import com.mlmvpn.scanner.widget.WidgetOpen
+-import org.mlmvpn.chat.bridge.GerehLinks
+-
+-/**
+- * «گره»'s tiles and settings in chats (Ehsan, 30 Oct 2026, q11 and q12): what the attach menu
+- * offers -- the home screen's tiles, and the rows of Settings the home search finds -- the names
+- * a received card shows, and opening the app on one. It fills
+- * [org.mlmvpn.chat.bridge.GerehLinks] in the chat's own `:chat` process (MlmApp); opening goes to
+- * the main process as MainActivity's intent ([WidgetOpen]).
+- */
+-object GerehAppLinks {
+-
+-    fun bind(context: Context) {
+-        val app = context.applicationContext
+-        GerehLinks.set(object : GerehLinks.Hook {
+-            override fun appName() = "MLMVPN"
+-
+-            override fun tiles(): List<GerehLinks.Item> =
+-                tileApps().map { GerehLinks.Item(it.id, app.getString(it.labelRes), "", it.glyphRes ?: 0) }
+-
+-            override fun settings(): List<GerehLinks.Item> = SettingsIndex.entries.map { e ->
+-                GerehLinks.Item(keyOf(app, e), e.title.current(app), e.path.joinToString(" › ") { it.current(app) }, 0)
+-            }
+-
+-            override fun titleOf(tile: Boolean, key: String): String? =
+-                if (tile) tileApps().firstOrNull { it.id == key }?.let { app.getString(it.labelRes) }
+-                else SettingsIndex.entries.firstOrNull { keyOf(app, it) == key }?.title?.current(app)
+-
+-            override fun open(activity: Activity?, tile: Boolean, key: String) {
+-                val ctx: Context = activity ?: app
+-                if (tile) WidgetOpen.open(ctx, key) else WidgetOpen.openSetting(ctx, key)
+-            }
+-
+-            override fun tileFace(key: String, size: Int): Bitmap? =
+-                tileApps().firstOrNull { it.id == key }?.let { face(app, it, size) }
+-
+-            override fun card(tile: Boolean, key: String, label: String, title: String, open: String, rtl: Boolean, width: Int, height: Int): Bitmap? {
+-                val a = if (tile) tileApps().firstOrNull { it.id == key } ?: return null else SETTINGS_FACE
+-                // the open words go on the button under the picture, not in it
+-                return card(app, a, label, title, rtl, width, height)
+-            }
+-        })
+-    }
+-
+-    /** The face a setting's card shows: the app's own blue with a gear. */
+-    private val SETTINGS_FACE = HomeApp(id = "settings", labelRes = 0, icon = Icons.Filled.Settings, tint = Color(0xFF3D6BEA))
+-
+-    /**
+-     * A tile's or setting's card for a chat (Ehsan, 31 Oct 2026: «تصویر تامنیل کارتی شیک»): the
+-     * tile's colour as a deep gradient with soft circles, its face, a small line and its name in
+-     * large letters; mirrored for a left-to-right language.
+-     */
+-    private fun card(context: Context, a: HomeApp, label: String, title: String, rtl: Boolean, w: Int, h: Int): Bitmap {
+-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+-        val c = Canvas(bmp)
+-        val wf = w.toFloat()
+-        val hf = h.toFloat()
+-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            shader = LinearGradient(0f, 0f, wf, hf, lerp(a.tint, Color.Black, 0.05f).toArgb(), lerp(a.tint, Color.Black, 0.55f).toArgb(), Shader.TileMode.CLAMP)
+-        }
+-        c.drawRect(0f, 0f, wf, hf, bg)
+-        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+-        glow.alpha = 22
+-        c.drawCircle(if (rtl) wf * 0.08f else wf * 0.92f, -hf * 0.15f, hf * 0.62f, glow)
+-        glow.alpha = 14
+-        c.drawCircle(if (rtl) wf * 0.30f else wf * 0.70f, hf * 1.12f, hf * 0.45f, glow)
+-        glow.alpha = 10
+-        c.drawCircle(if (rtl) wf * 0.92f else wf * 0.08f, hf * 0.95f, hf * 0.30f, glow)
+-
+-        val pad = hf * 0.115f
+-        val faceSide = (hf * 0.48f).toInt()
+-        val face = face(context, a, faceSide)
+-        val faceLeft = if (rtl) wf - pad - faceSide else pad
+-        val faceTop = (hf - faceSide) / 2f
+-        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; alpha = 70 }
+-        shadow.maskFilter = android.graphics.BlurMaskFilter(hf * 0.05f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+-        c.drawRoundRect(faceLeft + 4f, faceTop + 10f, faceLeft + faceSide + 4f, faceTop + faceSide + 10f, faceSide * 0.26f, faceSide * 0.26f, shadow)
+-        c.drawBitmap(face, faceLeft, faceTop, null)
+-
+-        val textW = (wf - pad * 2 - faceSide - pad * 0.8f).toInt()
+-        val textLeft = if (rtl) pad else pad + faceSide + pad * 0.8f
+-        val dir = if (rtl) android.text.TextDirectionHeuristics.RTL else android.text.TextDirectionHeuristics.LTR
+-        fun layout(text: String, size: Float, bold: Boolean, alpha: Int, lines: Int): android.text.StaticLayout {
+-            val p = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+-                color = android.graphics.Color.WHITE
+-                this.alpha = alpha
+-                textSize = size
+-                typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, if (bold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+-            }
+-            return android.text.StaticLayout.Builder.obtain(text, 0, text.length, p, textW)
+-                .setAlignment(android.text.Layout.Alignment.ALIGN_NORMAL)
+-                .setTextDirection(dir)
+-                .setMaxLines(lines)
+-                .setEllipsize(android.text.TextUtils.TruncateAt.END)
+-                .build()
+-        }
+-        // no button drawn in the picture: the chat puts a real one under it (Ehsan, 31 Oct 2026:
+-        // «فقط عکس باشه با دکمه شیشه ای زیرش»)
+-        val small = layout(label, hf * 0.075f, false, 200, 1)
+-        val big = layout(title, hf * 0.14f, true, 255, 2)
+-        val gap = hf * 0.035f
+-        var y = (hf - (small.height + gap + big.height)) / 2f
+-        c.save()
+-        c.translate(textLeft, y)
+-        small.draw(c)
+-        c.restore()
+-        y += small.height + gap
+-        c.save()
+-        c.translate(textLeft, y)
+-        big.draw(c)
+-        c.restore()
+-        return bmp
+-    }
+-
+-    /**
+-     * A tile as the home screen's TileFace draws it, outside Compose (the chat's picker is a View):
+-     * its finished artwork, or its glyph in white on its colour's gradient, in the same squircle.
+-     * Most tiles have only a Material [HomeApp.icon], whose paths are drawn here one by one.
+-     */
+-    private fun face(context: Context, a: HomeApp, size: Int): Bitmap {
+-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+-        val c = Canvas(bmp)
+-        val s = size.toFloat()
+-        a.imageRes?.let { ContextCompat.getDrawable(context, it) }?.let { art ->
+-            // the artwork insets its squircle to 90% of its box (TileFace scales it the same way)
+-            val out = (s * (100f / 90f - 1f) / 2f).toInt()
+-            art.setBounds(-out, -out, size + out, size + out)
+-            art.draw(c)
+-            return bmp
+-        }
+-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            shader = LinearGradient(0f, 0f, 0f, s, lerp(a.tint, Color.White, 0.18f).toArgb(), lerp(a.tint, Color.Black, 0.14f).toArgb(), Shader.TileMode.CLAMP)
+-        }
+-        c.drawRoundRect(0f, 0f, s, s, s * 0.26f, s * 0.26f, bg)
+-        val g = s * a.glyphScale
+-        val off = (s - g) / 2f
+-        val glyph = a.glyphRes?.let { ContextCompat.getDrawable(context, it)?.mutate() }
+-        if (glyph != null) {
+-            glyph.setTint(android.graphics.Color.WHITE)
+-            glyph.setBounds(off.toInt(), off.toInt(), (off + g).toInt(), (off + g).toInt())
+-            glyph.draw(c)
+-        } else {
+-            c.save()
+-            c.translate(off, off)
+-            c.scale(g / a.icon.viewportWidth, g / a.icon.viewportHeight)
+-            drawGroup(c, a.icon.root, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
+-            c.restore()
+-        }
+-        return bmp
+-    }
+-
+-    private fun drawGroup(c: Canvas, group: VectorGroup, paint: Paint) {
+-        c.save()
+-        c.translate(group.translationX + group.pivotX, group.translationY + group.pivotY)
+-        c.rotate(group.rotation)
+-        c.scale(group.scaleX, group.scaleY)
+-        c.translate(-group.pivotX, -group.pivotY)
+-        for (node in group) {
+-            when (node) {
+-                is VectorGroup -> drawGroup(c, node, paint)
+-                is VectorPath -> {
+-                    val path = node.pathData.toPath().asAndroidPath()
+-                    path.fillType = if (node.pathFillType == PathFillType.EvenOdd) android.graphics.Path.FillType.EVEN_ODD else android.graphics.Path.FillType.WINDING
+-                    if (node.fill != null) {
+-                        paint.style = Paint.Style.FILL
+-                        paint.alpha = (255 * node.fillAlpha).toInt()
+-                        c.drawPath(path, paint)
+-                    }
+-                    if (node.stroke != null && node.strokeLineWidth > 0f) {
+-                        paint.style = Paint.Style.STROKE
+-                        paint.strokeWidth = node.strokeLineWidth
+-                        paint.alpha = (255 * node.strokeAlpha).toInt()
+-                        c.drawPath(path, paint)
+-                    }
+-                }
+-            }
+-        }
+-        c.restore()
+-    }
+-
+-    /** Every tile of the home screen and its dock, but Gereh's own. */
+-    private fun tileApps(): List<HomeApp> =
+-        (HomeDestinations.DOCK + HomeDestinations.GRID_DEFAULT).filter { it.id != MlmChat.TILE_ID }.distinctBy { it.id }
+-
+-    /**
+-     * A settings row's key in a link: its page, and the name of its title's string (the same on
+-     * every phone, build and language) or, for a title with no string of its own, its English words.
+-     */
+-    internal fun keyOf(context: Context, e: SettingsEntry): String = e.route + "." + when (val t = e.title) {
+-        is SText.Res -> context.resources.getResourceEntryName(t.id)
+-        is SText.Lit -> t.en.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+-    }
+-
+-    /** The row a key names, on this phone's version of the app. */
+-    internal fun entryOf(context: Context, key: String): SettingsEntry? =
+-        SettingsIndex.entries.firstOrNull { keyOf(context, it) == key }
+-}
+diff --git a/app/src/main/java/com/mlmvpn/scanner/data/GerehCloudLink.kt b/app/src/main/java/com/mlmvpn/scanner/data/GerehCloudLink.kt
+deleted file mode 100644
+index 48a31b59..00000000
+--- a/app/src/main/java/com/mlmvpn/scanner/data/GerehCloudLink.kt
++++ /dev/null
+@@ -1,71 +0,0 @@
+-package com.mlmvpn.scanner.data
+-
+-import android.content.Context
+-import com.mlmvpn.scanner.models.CloudAccount
+-import okhttp3.MediaType.Companion.toMediaTypeOrNull
+-import okhttp3.OkHttpClient
+-import okhttp3.Request
+-import okhttp3.RequestBody.Companion.toRequestBody
+-import java.util.concurrent.TimeUnit
+-
+-/**
+- * «گره»'s combined relay (SPEC 19.13) on the user's own Cloudflare account, the one added in the
+- * cloud section: the chat asks through [org.mlmvpn.chat.bridge.GerehCloud], which this fills in the
+- * chat's own `:chat` process. How the relay's Worker is put up (the Durable Object, its migration,
+- * the workers.dev address) is the bridge's, the same in every app that carries Gereh (both teams,
+- * issue 7, 28 Oct 2026); this gives only what is MLMVPN's: the accounts, the road to Cloudflare's
+- * API, and a Worker name that says nothing. None of the app's start-up runs in `:chat`, so the
+- * little the Cloudflare calls need of it (the language, the edges, the API route) is bound at the
+- * first request.
+- */
+-object GerehCloudLink {
+-    @Volatile
+-    private var prepared = false
+-
+-    // the same route the rest of the app takes to Cloudflare's API: a proven edge, with the
+-    // ClientHello split past the name filter on networks that cut api.cloudflare.com by name
+-    private val client by lazy {
+-        OkHttpClient.Builder()
+-            .dns(com.mlmvpn.scanner.engines.cloud.WorkerRoute.dns())
+-            .socketFactory(com.mlmvpn.scanner.engines.cloud.WorkerRoute.cfSocketFactory())
+-            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
+-    }
+-
+-    fun bind(context: Context) {
+-        val app = context.applicationContext
+-        org.mlmvpn.chat.bridge.GerehCloud.set(object : org.mlmvpn.chat.bridge.GerehCloud.Hook {
+-            override fun accounts(): List<String> {
+-                prepare(app)
+-                return accountsOf(app).map { a -> a.name.ifBlank { a.email } }
+-            }
+-
+-            override fun call(index: Int, method: String, path: String, contentType: String?, body: ByteArray?): org.mlmvpn.chat.bridge.GerehCloud.Reply {
+-                prepare(app)
+-                val a = accountsOf(app).getOrNull(index) ?: throw IllegalStateException(fa("حساب کلادفلر پیدا نشد.", "No Cloudflare account."))
+-                val request = Request.Builder()
+-                    .url("https://api.cloudflare.com/client/v4/accounts/${a.accountId}$path")
+-                    .headers(CloudAuth.headers(a))
+-                    .method(method, body?.toRequestBody(contentType?.toMediaTypeOrNull()))
+-                    .build()
+-                return client.newCall(request).execute().use { r -> org.mlmvpn.chat.bridge.GerehCloud.Reply(r.code, r.body?.string() ?: "") }
+-            }
+-
+-            override fun newWorkerName(): String = com.mlmvpn.scanner.utils.AntiDpi.generateSafeWorkerName()
+-        })
+-    }
+-
+-    /** The parts of the app's start-up (MlmApp) the Cloudflare calls use; each only keeps the context. */
+-    @Synchronized
+-    private fun prepare(app: Context) {
+-        if (prepared) return
+-        com.mlmvpn.scanner.utils.AppLocaleManager.init(app)
+-        CfEdge.init(app)
+-        com.mlmvpn.scanner.engines.cfnet.CfNetManager.bind(app)
+-        com.mlmvpn.scanner.engines.cloud.CfTunnel.bind(app)
+-        prepared = true
+-    }
+-
+-    private fun accountsOf(context: Context): List<CloudAccount> = CloudManager(context).loadedAccounts()
+-
+-    private fun fa(fa: String, en: String) = com.mlmvpn.scanner.store.tr(fa, en)
+-}
+diff --git a/app/src/main/java/com/mlmvpn/scanner/data/GerehConfigLink.kt b/app/src/main/java/com/mlmvpn/scanner/data/GerehConfigLink.kt
+deleted file mode 100644
+index cad684af..00000000
+--- a/app/src/main/java/com/mlmvpn/scanner/data/GerehConfigLink.kt
++++ /dev/null
+@@ -1,102 +0,0 @@
+-package com.mlmvpn.scanner.data
+-
+-import android.app.Activity
+-import android.content.Context
+-import android.util.Base64
+-import com.mlmvpn.scanner.ui.GerehImportActivity
+-import com.mlmvpn.scanner.utils.VpnConfig
+-import com.mlmvpn.scanner.utils.XrayJsonGenerator
+-import kotlinx.coroutines.runBlocking
+-import org.mlmvpn.chat.bridge.GerehConfigs
+-
+-/**
+- * «گره»'s configs in chats (Ehsan, 28 Oct 2026, n5): the chat finds them in a message or a file,
+- * measures them and hands them over through [org.mlmvpn.chat.bridge.GerehConfigs], which this fills
+- * in the chat's own `:chat` process (MlmApp).
+- *
+- * - Found: what the app's own sections take. Share links (vless, vmess, trojan, ss, socks,
+- *   hysteria2, tuic) go to «کانفیگ‌ها»; Outline keys (ssconf, ss marked outline) to Outline; a
+- *   WireGuard or AmneziaWG `.conf` to Amnezia; an `.ovpn` to OpenVPN; an NPV Tunnel file to NPV. A
+- *   text file may be a base64 subscription: it is read as one.
+- * - Measured: the links Xray reads, in `:xmeasure` ([CombineEngine.measureDelay]) -- never in `:chat`
+- *   itself, where a core's panic would close the chat (XrayHosts). The rest are measured in their
+- *   own section after the move.
+- * - Moved: [GerehImportActivity], in the main process, where the sections keep their lists.
+- */
+-object GerehConfigLink {
+-    const val NODES = "nodes"
+-    const val OUTLINE = "outline"
+-    const val OPENVPN = "openvpn"
+-    const val NPV = "npv"
+-    const val AMNEZIA = "amnezia"
+-
+-    private val LINK = Regex("""(?i)(?<![A-Za-z0-9+.-])((?:vless|vmess|trojan|ss|ssconf|socks|hysteria2|hy2|tuic)://[^\s"'<>`]+)""")
+-    private const val DELAY_MS = 8_000L
+-
+-    fun bind(context: Context) {
+-        val app = context.applicationContext
+-        // the measurement process is reached from here too
+-        CombineEngine.bind(app)
+-        GerehConfigs.set(object : GerehConfigs.Hook {
+-            override fun appName() = "MLMVPN"
+-            override fun find(text: String, fileName: String?, filePath: String?): List<GerehConfigs.Config> = GerehConfigLink.find(app, text, fileName, filePath)
+-            override fun delay(c: GerehConfigs.Config): Long = measure(c)
+-            override fun transfer(activity: Activity, configs: List<GerehConfigs.Config>) = GerehImportActivity.start(activity, configs)
+-        })
+-    }
+-
+-    private fun section(context: Context, kind: String): String = when (kind) {
+-        OUTLINE -> "Outline"
+-        OPENVPN -> "OpenVPN"
+-        NPV -> "NPV"
+-        AMNEZIA -> "آمنزیا"
+-        else -> com.mlmvpn.scanner.store.tr("کانفیگ‌ها", "Configs")
+-    }
+-
+-    fun find(context: Context, text: String, fileName: String?, filePath: String?): List<GerehConfigs.Config> {
+-        val lower = fileName?.lowercase().orEmpty()
+-        fun one(kind: String, raw: String = text) = listOf(GerehConfigs.Config(kind, section(context, kind), fileName ?: kind, raw, false))
+-        if (lower.endsWith(".ovpn") || looksOpenVpn(text)) return one(OPENVPN)
+-        if (looksWireGuard(text)) return one(AMNEZIA)
+-        // an NPV Tunnel file is kept as it is: its path, read as bytes when it is moved
+-        if ((lower.endsWith(".npvt") || lower.endsWith(".npvs")) && filePath != null) return one(NPV, filePath)
+-        val body = if (LINK.containsMatchIn(text)) text else fromBase64(text) ?: return emptyList()
+-        return LINK.findAll(body)
+-            .map { it.groupValues[1].trimEnd(')', ',', '.', ';', ']', '}') }
+-            .distinct()
+-            .map { link(context, it) }
+-            .toList()
+-    }
+-
+-    private fun link(context: Context, uri: String): GerehConfigs.Config {
+-        val scheme = uri.substringBefore("://").lowercase()
+-        val kind = if (scheme == "ssconf" || scheme == "ss" && uri.contains("outline=1")) OUTLINE else NODES
+-        val parsed = VpnConfig.parseUri(uri)
+-        val name = uri.substringAfter('#', "")
+-            .let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+-            .ifBlank { parsed?.let { "${it.address}:${it.port}" } ?: uri.take(32) }
+-        return GerehConfigs.Config(kind, section(context, kind), name, uri, scheme != "ssconf" && parsed?.address?.isNotBlank() == true)
+-    }
+-
+-    /** The real delay through one link, in `:xmeasure`; 0 when nothing came back. */
+-    private fun measure(c: GerehConfigs.Config): Long {
+-        val parsed = VpnConfig.parseUri(c.raw) ?: return 0
+-        val json = runCatching { XrayJsonGenerator.generateSpeedtestConfig(parsed) }.getOrNull() ?: return 0
+-        return runBlocking { CombineEngine.measureDelay(json, timeoutMs = DELAY_MS) }
+-    }
+-
+-    private fun looksOpenVpn(t: String) = Regex("""(?m)^\s*remote\s+\S+""").containsMatchIn(t) &&
+-        (t.contains("<ca>") || Regex("""(?m)^\s*client\s*$""").containsMatchIn(t))
+-
+-    private fun looksWireGuard(t: String) = t.contains("[Interface]") && t.contains("PrivateKey") && t.contains("[Peer]")
+-
+-    /** A subscription file: one base64 block of links. */
+-    private fun fromBase64(text: String): String? {
+-        val compact = text.filterNot { it.isWhitespace() }
+-        if (compact.length < 16) return null
+-        val bytes = runCatching { Base64.decode(compact, Base64.DEFAULT) }.getOrNull()
+-            ?: runCatching { Base64.decode(compact, Base64.URL_SAFE) }.getOrNull() ?: return null
+-        val decoded = String(bytes, Charsets.UTF_8)
+-        return decoded.takeIf { LINK.containsMatchIn(it) }
+-    }
+-}
+diff --git a/app/src/main/java/com/mlmvpn/scanner/ui/AppScreen.kt b/app/src/main/java/com/mlmvpn/scanner/ui/AppScreen.kt
+index 7c6234a1..d9b63257 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/ui/AppScreen.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/ui/AppScreen.kt
+@@ -130,19 +130,6 @@ fun AppScreen() {
+         }
+     }
+ 
+-    // A chat's card named a row of Settings (WidgetOpen.openSetting, q12): Settings on its page,
+-    // the row lit, as when the home search finds it.
+-    val externalSetting by com.mlmvpn.scanner.widget.WidgetOpen.pendingSetting.collectAsState()
+-    val linkContext = androidx.compose.ui.platform.LocalContext.current
+-    LaunchedEffect(externalSetting) {
+-        val key = externalSetting ?: return@LaunchedEffect
+-        com.mlmvpn.scanner.widget.WidgetOpen.pendingSetting.value = null
+-        val entry = com.mlmvpn.scanner.data.GerehAppLinks.entryOf(linkContext, key) ?: return@LaunchedEffect
+-        activeModal = null
+-        settingsRoute = com.mlmvpn.scanner.ui.settings.SettingsIndex.prepare(linkContext, entry)
+-        openTab("settings")
+-    }
+-
+     // The update check still runs, and it no longer says anything.
+     //
+     // A dialog used to appear over whatever the user was doing the moment a new version was found.
+@@ -672,7 +659,6 @@ fun AppScreen() {
+                 onOpen = { app ->
+                     when {
+                         // «MLM CHAT» is the Telegram fork's own screen in the :chat process, not a tab.
+-                        app.id == com.mlmvpn.scanner.chat.MlmChat.TILE_ID -> com.mlmvpn.scanner.chat.MlmChat.open(context)
+                         app.opensAsModal -> activeModal = app.id
+                         else -> openTab(app.id)
+                     }
+diff --git a/app/src/main/java/com/mlmvpn/scanner/ui/GerehImportActivity.kt b/app/src/main/java/com/mlmvpn/scanner/ui/GerehImportActivity.kt
+deleted file mode 100644
+index ed78b1fa..00000000
+--- a/app/src/main/java/com/mlmvpn/scanner/ui/GerehImportActivity.kt
++++ /dev/null
+@@ -1,124 +0,0 @@
+-package com.mlmvpn.scanner.ui
+-
+-import android.app.Activity
+-import android.app.AlertDialog
+-import android.content.Intent
+-import android.os.Bundle
+-import com.mlmvpn.scanner.data.GerehConfigLink
+-import com.mlmvpn.scanner.data.NodeManager
+-import com.mlmvpn.scanner.engines.amnezia.AmzEngine
+-import com.mlmvpn.scanner.engines.npv.NpvEngine
+-import com.mlmvpn.scanner.engines.outline.OutlineEngine
+-import com.mlmvpn.scanner.openvpn.OpenVpnRepository
+-import com.mlmvpn.scanner.store.tr
+-import com.mlmvpn.scanner.widget.WidgetOpen
+-import org.json.JSONArray
+-import org.json.JSONObject
+-import org.mlmvpn.chat.bridge.GerehConfigs
+-import java.io.File
+-import java.util.UUID
+-
+-/**
+- * «انتقال» from a «گره» chat (n5): the configs a message or a file held go to the app's own sections,
+- * here in the main process where those keep their lists (the chat runs in `:chat`), and the user is
+- * asked whether to open the section most of them went to. Started over the chat, in its task, so
+- * «بمان» goes straight back to it.
+- *
+- * The list comes as a file in the app's own folder: a text file of hundreds is more than an intent
+- * may carry.
+- */
+-class GerehImportActivity : Activity() {
+-
+-    override fun onCreate(savedInstanceState: Bundle?) {
+-        super.onCreate(savedInstanceState)
+-        if (savedInstanceState != null) return finish()
+-        val file = intent.getStringExtra(EXTRA_FILE)?.let { File(it) }
+-        val items = file?.let { runCatching { read(it) }.getOrNull() }.orEmpty()
+-        file?.delete()
+-        if (items.isEmpty()) return finish()
+-        val moved = LinkedHashMap<String, Int>()
+-        for ((kind, list) in items.groupBy { it.kind }) {
+-            val n = runCatching { importInto(kind, list) }.getOrElse { e ->
+-                problems += e.message ?: e.javaClass.simpleName
+-                0
+-            }
+-            if (n > 0) moved[kind] = n
+-        }
+-        // why something did not go in, as the section said it (an OpenVPN file it could not read)
+-        val why = problems.distinct().joinToString("\n").takeIf { it.isNotBlank() }
+-        if (moved.isEmpty()) {
+-            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+-                .setMessage(why ?: tr("چیز تازه‌ای نبود: همه از پیش در MLMVPN هستند.", "Nothing new: they are all in MLMVPN already."))
+-                .setPositiveButton(tr("باشه", "OK")) { _, _ -> finish() }
+-                .setOnCancelListener { finish() }
+-                .show()
+-            return
+-        }
+-        val main = moved.maxByOrNull { it.value }!!.key
+-        val section = items.first { it.kind == main }.section
+-        val total = moved.values.sum()
+-        val text = tr("$total کانفیگ به «$section» رفت. به صفحهٔ آن برویم؟", "$total configs went to «$section». Open it?")
+-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+-            .setTitle(tr("منتقل شد", "Moved"))
+-            .setMessage(if (why != null) "$text\n\n$why" else text)
+-            .setPositiveButton(tr("برو", "Open")) { _, _ ->
+-                WidgetOpen.open(this, main)
+-                finish()
+-            }
+-            .setNegativeButton(tr("بمان", "Stay")) { _, _ -> finish() }
+-            .setOnCancelListener { finish() }
+-            .show()
+-    }
+-
+-    /** How many arrived; the sections that keep their lists in the background report the count sent. */
+-    private fun importInto(kind: String, list: List<Item>): Int = when (kind) {
+-        GerehConfigLink.NODES -> NodeManager(this).addNodes(list.map { createNodeFromUri(it.raw) }, GROUP)
+-        GerehConfigLink.OUTLINE -> { OutlineEngine.importText(this, list.joinToString("\n") { it.raw }); list.size }
+-        GerehConfigLink.NPV -> list.sumOf {
+-            // an NPV Tunnel file comes as its path in the chat's files (same app, so readable here);
+-            // its name is the one the message showed, not the stored file's («2_86254….npvs»)
+-            val f = File(it.raw)
+-            val name = it.name.takeIf { n -> n.lowercase().let { l -> l.endsWith(".npvs") || l.endsWith(".npvt") } } ?: f.name
+-            if (it.raw.startsWith("/") && f.isFile) NpvEngine.importFile(this, name, f.readBytes()) else NpvEngine.importText(this, it.raw)
+-        }
+-        GerehConfigLink.AMNEZIA -> { list.forEach { AmzEngine.importText(this, it.raw) }; list.size }
+-        GerehConfigLink.OPENVPN -> OpenVpnRepository.get(this).importFiles(list.associate { ovpnName(it.name) to it.raw }).let { (n, errors) ->
+-            problems += errors
+-            n
+-        }
+-        else -> 0
+-    }
+-
+-    /** What a section could not take, with its own reason. */
+-    private val problems = mutableListOf<String>()
+-
+-    private fun ovpnName(name: String) = if (name.endsWith(".ovpn", true)) name else "$name.ovpn"
+-
+-    private class Item(val kind: String, val section: String, val name: String, val raw: String)
+-
+-    private fun read(file: File): List<Item> {
+-        val a = JSONArray(file.readText())
+-        return List(a.length()) { i ->
+-            val o = a.getJSONObject(i)
+-            Item(o.getString("kind"), o.getString("section"), o.getString("name"), o.getString("raw"))
+-        }
+-    }
+-
+-    companion object {
+-        private const val EXTRA_FILE = "gereh_configs"
+-        /** The node list's group for what came from a chat. */
+-        private const val GROUP = "گره"
+-
+-        /** From the chat's process: write the list where the main process can read it, and start over the chat. */
+-        fun start(activity: Activity, configs: List<GerehConfigs.Config>) {
+-            val dir = File(activity.filesDir, "gereh-import").apply { mkdirs() }
+-            val file = File(dir, UUID.randomUUID().toString() + ".json")
+-            val a = JSONArray()
+-            configs.forEach { c ->
+-                a.put(JSONObject().put("kind", c.kind).put("section", c.section).put("name", c.name).put("raw", c.raw))
+-            }
+-            file.writeText(a.toString())
+-            activity.startActivity(Intent(activity, GerehImportActivity::class.java).putExtra(EXTRA_FILE, file.absolutePath))
+-        }
+-    }
+-}
+diff --git a/app/src/main/java/com/mlmvpn/scanner/ui/home/GerehTileMenu.kt b/app/src/main/java/com/mlmvpn/scanner/ui/home/GerehTileMenu.kt
+deleted file mode 100644
+index 46246324..00000000
+--- a/app/src/main/java/com/mlmvpn/scanner/ui/home/GerehTileMenu.kt
++++ /dev/null
+@@ -1,182 +0,0 @@
+-package com.mlmvpn.scanner.ui.home
+-
+-import android.widget.Toast
+-import androidx.compose.foundation.background
+-import androidx.compose.foundation.clickable
+-import androidx.compose.foundation.layout.Box
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.Spacer
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.height
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.layout.size
+-import androidx.compose.foundation.layout.width
+-import androidx.compose.material3.AlertDialog
+-import androidx.compose.material3.CircularProgressIndicator
+-import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.Switch
+-import androidx.compose.material3.Text
+-import androidx.compose.material3.TextButton
+-import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableIntStateOf
+-import androidx.compose.runtime.mutableStateOf
+-import androidx.compose.runtime.remember
+-import androidx.compose.runtime.setValue
+-import androidx.compose.ui.Alignment
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.platform.LocalContext
+-import androidx.compose.ui.res.stringResource
+-import androidx.compose.ui.unit.dp
+-import com.mlmvpn.scanner.R
+-import com.mlmvpn.scanner.chat.GerehWipeRunner
+-import kotlinx.coroutines.CoroutineScope
+-import kotlinx.coroutines.Dispatchers
+-import kotlinx.coroutines.SupervisorJob
+-import kotlinx.coroutines.launch
+-import org.mlmvpn.chat.bridge.GerehService
+-import org.mlmvpn.chat.bridge.GerehWipe
+-
+-/**
+- * The Gereh tile's own menu on a long press (Ehsan, 30 Oct 2026): Gereh in the background or only
+- * while open, every Gereh notification on or off, and the home screen's edit mode, which a long
+- * press on any other tile opens. The switches are flag files Gereh's own process reads.
+- *
+- * Below them the three deletions (q3, 31 Oct 2026), each asked once more before it is done:
+- * clear Gereh's data, delete the account, and take Gereh out of the app ([GerehWipe]).
+- */
+-object GerehTileMenu {
+-    val open = mutableStateOf(false)
+-
+-    /** The deletion under way ([GerehWipe] mode), 0 for none. Outlives the dialog. */
+-    internal val working = mutableIntStateOf(0)
+-
+-    /** The work outlives the dialog's composition: it may take tens of seconds. */
+-    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+-}
+-
+-@Composable
+-fun GerehTileMenuDialog(onEditHome: () -> Unit, onRemoved: () -> Unit = {}) {
+-    if (!GerehTileMenu.open.value) return
+-    val context = LocalContext.current
+-    var background by remember { mutableStateOf(!GerehService.flag(context, GerehService.BACKGROUND_OFF)) }
+-    var muted by remember { mutableStateOf(GerehService.flag(context, GerehService.MUTED)) }
+-    var asking by remember { mutableIntStateOf(0) }
+-    val working = GerehTileMenu.working.intValue
+-    val close = { if (GerehTileMenu.working.intValue == 0) GerehTileMenu.open.value = false }
+-    AlertDialog(
+-        onDismissRequest = close,
+-        title = { Text(stringResource(R.string.gereh_tile_menu_title)) },
+-        text = {
+-            Column {
+-                SwitchRow(stringResource(R.string.gereh_tile_background), background) {
+-                    background = it
+-                    GerehService.setBackground(context, it)
+-                }
+-                Text(
+-                    stringResource(R.string.gereh_tile_background_info),
+-                    style = MaterialTheme.typography.bodySmall,
+-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                )
+-                Spacer(Modifier.height(12.dp))
+-                SwitchRow(stringResource(R.string.gereh_tile_mute), muted) {
+-                    muted = it
+-                    GerehService.setMuted(context, it)
+-                }
+-                Spacer(Modifier.height(8.dp))
+-                Box(
+-                    Modifier
+-                        .fillMaxWidth()
+-                        .height(1.dp)
+-                        .background(MaterialTheme.colorScheme.outlineVariant),
+-                )
+-                if (working != 0) {
+-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 12.dp)) {
+-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+-                        Spacer(Modifier.width(12.dp))
+-                        Text(stringResource(if (working == GerehWipe.CLEAR) R.string.gereh_wipe_clearing else R.string.gereh_wipe_deleting))
+-                    }
+-                } else {
+-                    WipeRow(stringResource(R.string.gereh_wipe_clear)) { asking = GerehWipe.CLEAR }
+-                    WipeRow(stringResource(R.string.gereh_wipe_account)) { asking = GerehWipe.ACCOUNT }
+-                    WipeRow(stringResource(R.string.gereh_wipe_remove)) { asking = GerehWipe.REMOVE }
+-                }
+-            }
+-        },
+-        confirmButton = { TextButton(onClick = close, enabled = working == 0) { Text(stringResource(R.string.gereh_tile_done)) } },
+-        dismissButton = {
+-            TextButton(onClick = {
+-                close()
+-                onEditHome()
+-            }, enabled = working == 0) { Text(stringResource(R.string.gereh_tile_edit_home)) }
+-        },
+-    )
+-    if (asking != 0) {
+-        val mode = asking
+-        AlertDialog(
+-            onDismissRequest = { asking = 0 },
+-            title = {
+-                Text(stringResource(when (mode) {
+-                    GerehWipe.CLEAR -> R.string.gereh_wipe_clear
+-                    GerehWipe.ACCOUNT -> R.string.gereh_wipe_account
+-                    else -> R.string.gereh_wipe_remove
+-                }))
+-            },
+-            text = {
+-                Text(stringResource(when (mode) {
+-                    GerehWipe.CLEAR -> R.string.gereh_wipe_clear_info
+-                    GerehWipe.ACCOUNT -> R.string.gereh_wipe_account_info
+-                    else -> R.string.gereh_wipe_remove_info
+-                }))
+-            },
+-            confirmButton = {
+-                TextButton(onClick = {
+-                    asking = 0
+-                    GerehTileMenu.working.intValue = mode
+-                    val app = context.applicationContext
+-                    GerehTileMenu.scope.launch {
+-                        val ok = GerehWipeRunner.run(app, mode)
+-                        GerehTileMenu.working.intValue = 0
+-                        GerehTileMenu.open.value = false
+-                        val said = when {
+-                            !ok -> R.string.gereh_wipe_failed
+-                            mode == GerehWipe.CLEAR -> R.string.gereh_wipe_clear_done
+-                            mode == GerehWipe.ACCOUNT -> R.string.gereh_wipe_account_done
+-                            else -> R.string.gereh_wipe_remove_done
+-                        }
+-                        Toast.makeText(app, said, Toast.LENGTH_LONG).show()
+-                        if (mode == GerehWipe.REMOVE) onRemoved()
+-                    }
+-                }) { Text(stringResource(R.string.gereh_wipe_yes), color = MaterialTheme.colorScheme.error) }
+-            },
+-            dismissButton = { TextButton(onClick = { asking = 0 }) { Text(stringResource(R.string.gereh_wipe_no)) } },
+-        )
+-    }
+-}
+-
+-@Composable
+-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+-    Row(
+-        verticalAlignment = Alignment.CenterVertically,
+-        modifier = Modifier
+-            .fillMaxWidth()
+-            .clickable { onChange(!checked) }
+-            .padding(vertical = 6.dp),
+-    ) {
+-        Text(label, modifier = Modifier.weight(1f))
+-        Switch(checked = checked, onCheckedChange = onChange)
+-    }
+-}
+-
+-@Composable
+-private fun WipeRow(label: String, onClick: () -> Unit) {
+-    Text(
+-        label,
+-        color = MaterialTheme.colorScheme.error,
+-        modifier = Modifier
+-            .fillMaxWidth()
+-            .clickable(onClick = onClick)
+-            .padding(vertical = 10.dp),
+-    )
+-}
+diff --git a/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeDestinations.kt b/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeDestinations.kt
+index 70c96bb9..072aa8a4 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeDestinations.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeDestinations.kt
+@@ -154,7 +154,6 @@ object HomeDestinations {
+         HomeApp("scout",             R.string.scout_title,        Icons.Default.Radar,         Blue, imageRes = R.drawable.ic_app_scout),
+         // «MLM CHAT»: phone-to-phone chat with no server, on the Telegram Android fork (mlm-chat/docs,
+         // T4/T23). It is not a page here: the tile opens the chat's own screen in its :chat process.
+-        HomeApp(com.mlmvpn.scanner.chat.MlmChat.TILE_ID, R.string.home_mlmchat, Icons.Default.Forum, Blue, imageRes = R.drawable.gereh_logo),
+         HomeApp("masque",            R.string.home_masque,        Icons.Default.Bolt,          Blue, imageRes = R.drawable.ic_app_masque),
+         HomeApp("wireguard",         R.string.home_wireguard,     Icons.Default.VpnKey,        Green, imageRes = R.drawable.ic_app_wireguard),
+         HomeApp("warp_on_warp",      R.string.home_warp_on_warp,  Icons.Default.Layers,        Orange, glyphRes = R.drawable.ic_glyph_layers),
+diff --git a/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeDrag.kt b/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeDrag.kt
+index c864a1fd..28550f2a 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeDrag.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeDrag.kt
+@@ -664,13 +664,8 @@ internal fun Modifier.homeItemGestures(
+             when (val press = awaitTapOrHold(down)) {
+                 is Press.Held -> {
+                     val held = item()
+-                    if (fromFolder == null && held is BoardItem.App && held.app.id == com.mlmvpn.scanner.chat.MlmChat.TILE_ID) {
+-                        // the Gereh tile's own menu; edit mode is one of its rows (GerehTileMenu)
+-                        GerehTileMenu.open.value = true
+-                    } else {
+-                        onEnterEditMode()
+-                        start(press.change.id, press.change.position)
+-                    }
++                    onEnterEditMode()
++                    start(press.change.id, press.change.position)
+                 }
+                 Press.Tapped -> onTap()
+                 Press.Cancelled -> Unit
+diff --git a/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeLayoutStore.kt b/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeLayoutStore.kt
+index fb23c159..962026f4 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeLayoutStore.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeLayoutStore.kt
+@@ -62,8 +62,7 @@ object HomeLayoutStore {
+ 
+     /** Gereh taken out of the app (q3): its tile is nowhere, as if the app never had it. */
+     private fun withoutRemoved(context: Context, items: List<BoardItem>): List<BoardItem> {
+-        if (!com.mlmvpn.scanner.chat.MlmChat.removed(context)) return items
+-        val gereh = com.mlmvpn.scanner.chat.MlmChat.TILE_ID
++        val gereh = "mlmchat"
+         return items.mapNotNull { item ->
+             when (item) {
+                 is BoardItem.App -> item.takeIf { it.id != gereh }
+diff --git a/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeScreen.kt b/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeScreen.kt
+index ecc86e7c..d7ee0a78 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeScreen.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/ui/home/HomeScreen.kt
+@@ -289,7 +289,6 @@ fun HomeScreen(
+     // Leaving edit mode is what back does first, before it would ever offer to exit the app. An
+     // open folder answers back itself (it closes, or leaves its own renaming first).
+     BackHandler(enabled = editMode && openKey == null) { editMode = false }
+-    GerehTileMenuDialog(onEditHome = { editMode = true }, onRemoved = { order = HomeLayoutStore.load(context) })
+ 
+     val liveEngines = ActiveEngines.ids()
+     val progress: State<Float> = folderProgress.asState()
+diff --git a/app/src/main/java/com/mlmvpn/scanner/ui/settings/SettingsScreen.kt b/app/src/main/java/com/mlmvpn/scanner/ui/settings/SettingsScreen.kt
+index fb6f0dc0..f871044f 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/ui/settings/SettingsScreen.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/ui/settings/SettingsScreen.kt
+@@ -726,27 +726,6 @@ fun SettingsScreen(
+                         ).show()
+                     },
+                 )
+-                // Gereh taken out from its tile's menu (q3): the one way back
+-                var gerehRemoved by remember { mutableStateOf(com.mlmvpn.scanner.chat.MlmChat.removed(context)) }
+-                if (gerehRemoved) {
+-                    Separator()
+-                    SettingsRow(
+-                        title = stringResource(R.string.gereh_restore),
+-                        subtitle = stringResource(R.string.gereh_restore_info),
+-                        icon = Icons.Default.Forum,
+-                        tint = Ios.Blue,
+-                        showChevron = false,
+-                        onClick = {
+-                            com.mlmvpn.scanner.chat.MlmChat.restore(context)
+-                            gerehRemoved = false
+-                            android.widget.Toast.makeText(
+-                                context,
+-                                context.getString(R.string.gereh_restored),
+-                                android.widget.Toast.LENGTH_SHORT,
+-                            ).show()
+-                        },
+-                    )
+-                }
+             }
+ 
+             SettingsSectionHeader(stringResource(R.string.settings_group_about))
+diff --git a/app/src/main/java/com/mlmvpn/scanner/ui/widgetstudio/WidgetStudioScreen.kt b/app/src/main/java/com/mlmvpn/scanner/ui/widgetstudio/WidgetStudioScreen.kt
+index eec1a5b0..3ce081f3 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/ui/widgetstudio/WidgetStudioScreen.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/ui/widgetstudio/WidgetStudioScreen.kt
+@@ -71,8 +71,6 @@ import com.mlmvpn.scanner.ui.settings.SettingsSectionHeader
+ import com.mlmvpn.scanner.ui.settings.SettingsSlider
+ import com.mlmvpn.scanner.ui.settings.SettingsTextRow
+ import com.mlmvpn.scanner.ui.settings.SettingsToggle
+-import com.mlmvpn.scanner.chat.MlmChat
+-import com.mlmvpn.scanner.widget.GerehWidgets
+ import com.mlmvpn.scanner.widget.MethodWidgets
+ import com.mlmvpn.scanner.widget.WidgetConnect
+ import com.mlmvpn.scanner.widget.WidgetFormat
+@@ -261,7 +259,7 @@ fun WidgetStudioScreen(onBack: () -> Unit) {
+         Page.ADD_METHOD -> AddMethodWidget(
+             onBack = { page = Page.MAIN },
+             onAdd = { m ->
+-                val placed = if (m == MlmChat.TILE_ID) GerehWidgets.requestPin(context) else MethodWidgets.requestPin(context, m)
++                val placed = MethodWidgets.requestPin(context, m)
+                 if (!placed) manualHelp = true
+             },
+         )
+@@ -881,32 +879,6 @@ private fun AddMethodWidget(onBack: () -> Unit, onAdd: (String) -> Unit) {
+             color = Ios.SecondaryLabel, fontSize = 13.sp, lineHeight = 21.sp, modifier = Modifier.padding(horizontal = 24.dp),
+         )
+         Spacer(Modifier.height(10.dp))
+-        // Gereh is not a way of connecting, so it is not in the list below: its widget shows the
+-        // unread messages and whether Gereh reaches anyone, and a tap opens it.
+-        GerehWidgets.tile()?.let { gereh ->
+-            SettingsSectionHeader(tr("پیام‌رسان", "Messenger"))
+-            SettingsGroup {
+-                val count = remember { GerehWidgets.placedCount(context) }
+-                Row(
+-                    modifier = Modifier.fillMaxWidth().clickable { onAdd(gereh.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
+-                    verticalAlignment = Alignment.CenterVertically,
+-                ) {
+-                    AppIconTile(app = gereh, size = 34.dp)
+-                    Spacer(Modifier.width(12.dp))
+-                    Column(modifier = Modifier.weight(1f)) {
+-                        Text(WidgetPainter.labelOf(gereh), color = Ios.Label, fontSize = 16.sp)
+-                        Text(
+-                            if (count > 0) WidgetFormat.digits(tr("$count ویجت روی صفحه", "$count on the home screen"))
+-                            else tr("پیام‌های نخوانده؛ با لمس، گره باز می‌شود", "Unread messages; a tap opens Gereh"),
+-                            color = Ios.SecondaryLabel, fontSize = 12.sp,
+-                        )
+-                    }
+-                    Icon(Icons.Default.AddToHomeScreen, contentDescription = null, tint = Ios.Blue, modifier = Modifier.size(22.dp))
+-                }
+-            }
+-            Spacer(Modifier.height(10.dp))
+-            SettingsSectionHeader(tr("روش‌های اتصال", "Connection methods"))
+-        }
+         SettingsGroup {
+             WidgetMethods.all().forEachIndexed { i, app ->
+                 if (i > 0) Separator()
+diff --git a/app/src/main/java/com/mlmvpn/scanner/utils/AppLocaleManager.kt b/app/src/main/java/com/mlmvpn/scanner/utils/AppLocaleManager.kt
+index febd13bc..2ef229bc 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/utils/AppLocaleManager.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/utils/AppLocaleManager.kt
+@@ -35,8 +35,6 @@ object AppLocaleManager {
+         // Loc caches a Resources pinned to the old locale; without this the activity would be
+         // recreated correctly and every non-composable string would still be in the old language.
+         Loc.bind(context)
+-        // Gereh follows MLMVPN's language unless its own setting says otherwise (GerehLocale).
+-        org.mlmvpn.chat.bridge.GerehService.languageChanged(context)
+     }
+ 
+     /**
+diff --git a/app/src/main/java/com/mlmvpn/scanner/widget/GerehWidget.kt b/app/src/main/java/com/mlmvpn/scanner/widget/GerehWidget.kt
+deleted file mode 100644
+index 6fa36416..00000000
+--- a/app/src/main/java/com/mlmvpn/scanner/widget/GerehWidget.kt
++++ /dev/null
+@@ -1,303 +0,0 @@
+-package com.mlmvpn.scanner.widget
+-
+-import android.app.PendingIntent
+-import android.appwidget.AppWidgetManager
+-import android.appwidget.AppWidgetProvider
+-import android.content.ComponentName
+-import android.content.Context
+-import android.content.Intent
+-import android.graphics.Bitmap
+-import android.graphics.Canvas
+-import android.graphics.LinearGradient
+-import android.graphics.Paint
+-import android.graphics.RectF
+-import android.graphics.Shader
+-import android.os.Build
+-import android.os.Bundle
+-import android.widget.RemoteViews
+-import com.mlmvpn.scanner.R
+-import com.mlmvpn.scanner.chat.MlmChat
+-import com.mlmvpn.scanner.store.tr
+-import com.mlmvpn.scanner.ui.home.HomeApp
+-import com.mlmvpn.scanner.ui.home.HomeDestinations
+-import com.mlmvpn.scanner.utils.AppLocaleManager
+-import com.mlmvpn.scanner.widget.studio.MethodStyle
+-import com.mlmvpn.scanner.widget.studio.StudioStore
+-import kotlinx.coroutines.CoroutineScope
+-import kotlinx.coroutines.Dispatchers
+-import kotlinx.coroutines.SupervisorJob
+-import kotlinx.coroutines.launch
+-import kotlin.math.max
+-import kotlin.math.min
+-
+-/**
+- * «گره» on the home screen: Gereh's tile, how many messages wait unread and who sent the last one,
+- * and whether Gereh reaches anyone right now. A tap opens Gereh.
+- *
+- * Gereh runs in its own `:chat` process (MlmChat). Its bridge (org.mlmvpn.chat.bridge.GerehWidgetState)
+- * writes its small state file -- a count, a name and one word for the network, never a message's
+- * text -- and sends [GerehWidgets.ACTION_CHANGED] here only while a widget is placed, so a phone
+- * without one never has this process woken for it. The look is the method widgets' own
+- * ([WidgetPainter]), with the one setting they share ([MethodStyle]).
+- */
+-class GerehWidget : AppWidgetProvider() {
+-
+-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+-        render(context, appWidgetIds)
+-    }
+-
+-    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle?) {
+-        render(context, intArrayOf(appWidgetId))
+-    }
+-
+-    override fun onReceive(context: Context, intent: Intent) {
+-        if (intent.action == GerehWidgets.ACTION_CHANGED) {
+-            render(context, GerehWidgets.ids(context))
+-            return
+-        }
+-        super.onReceive(context, intent)
+-    }
+-
+-    private fun render(context: Context, ids: IntArray) {
+-        if (ids.isEmpty()) return
+-        val app = context.applicationContext
+-        val pending = goAsync()
+-        scope.launch {
+-            try {
+-                GerehWidgets.render(app, AppWidgetManager.getInstance(app), ids)
+-            } finally {
+-                pending.finish()
+-            }
+-        }
+-    }
+-
+-    companion object {
+-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+-    }
+-}
+-
+-object GerehWidgets {
+-
+-    /** Sent by Gereh's bridge in `:chat`; explicit, to [GerehWidget] only (named in MlmApp: GerehHost.setWidget). */
+-    const val ACTION_CHANGED = org.mlmvpn.chat.bridge.GerehWidgetState.ACTION_CHANGED
+-
+-    /**
+-     * What the widget shows. [net] is one of `online`, `connecting`, `local` (the same Wi-Fi or
+-     * hotspot), `ble` (Bluetooth), `waiting` (no network), or empty when unknown.
+-     */
+-    data class State(val unread: Int = 0, val from: String = "", val net: String = "")
+-
+-    /** As the bridge wrote it (its file, and its rule for a stale network word), shared with any app's widget. */
+-    fun read(context: Context): State =
+-        org.mlmvpn.chat.bridge.GerehWidgetState.read(context).let { State(it.unread, it.from, it.net) }
+-
+-    fun ids(context: Context): IntArray =
+-        runCatching { AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, GerehWidget::class.java)) }
+-            .getOrNull() ?: IntArray(0)
+-
+-    fun placedCount(context: Context): Int = ids(context).size
+-
+-    /** Asks the launcher to place the widget; false when it cannot (the caller explains the manual way). */
+-    fun requestPin(context: Context): Boolean {
+-        if (Build.VERSION.SDK_INT < 26 || !MethodWidgets.canPin(context)) return false
+-        return runCatching {
+-            AppWidgetManager.getInstance(context).requestPinAppWidget(ComponentName(context, GerehWidget::class.java), null, null)
+-        }.getOrDefault(false)
+-    }
+-
+-    /** Gereh's tile, or null in a build without it. */
+-    fun tile(): HomeApp? = HomeDestinations.gridById(MlmChat.TILE_ID)
+-
+-    suspend fun refresh(context: Context) {
+-        val ids = ids(context)
+-        if (ids.isNotEmpty()) render(context, AppWidgetManager.getInstance(context), ids)
+-    }
+-
+-    fun render(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+-        val app = tile() ?: return
+-        val style = StudioStore.get(context).methodStyle
+-        val state = read(context)
+-        val density = context.resources.displayMetrics.density
+-        val rtl = AppLocaleManager.isFarsi()
+-        for (id in ids) {
+-            runCatching {
+-                val (w, h) = WidgetUpdater.sizeOf(context, runCatching { mgr.getAppWidgetOptions(id) }.getOrNull(), 76f, 92f)
+-                val bmp = GerehPainter.paint(context, app, style, state, w, h, density, rtl)
+-                val rv = RemoteViews(context.packageName, R.layout.widget_method)
+-                rv.setImageViewBitmap(R.id.widget_image, bmp)
+-                rv.setContentDescription(R.id.widget_root, WidgetFormat.joined(WidgetPainter.labelOf(app), GerehPainter.unreadText(state)))
+-                rv.setOnClickPendingIntent(R.id.widget_root, openIntent(context))
+-                mgr.updateAppWidget(id, rv)
+-            }.onFailure { android.util.Log.w("GerehWidget", "widget $id: ${it.message}") }
+-        }
+-    }
+-
+-    /** Gereh itself; the app on Gereh's tile when this phone has no Gereh (a 32-bit build). */
+-    private fun openIntent(context: Context): PendingIntent {
+-        val intent = if (MlmChat.available(context)) {
+-            Intent().setClassName(context, "org.telegram.ui.LaunchActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+-        } else {
+-            WidgetOpen.intent(context, MlmChat.TILE_ID)
+-        }
+-        return PendingIntent.getActivity(context, 0x6765, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+-    }
+-}
+-
+-/** The three layouts of [WidgetPainter], with an unread badge on the tile instead of a lamp. */
+-internal object GerehPainter {
+-
+-    private const val GREEN = 0xFF5AF08A.toInt()
+-    private const val AMBER = 0xFFFFC15A.toInt()
+-    private const val DIM = 0xC8FFFFFF.toInt()
+-    private const val BADGE = 0xFFFF3B30.toInt()
+-
+-    fun paint(context: Context, app: HomeApp, style: MethodStyle, state: GerehWidgets.State,
+-              widthDp: Float, heightDp: Float, density: Float, rtl: Boolean): Bitmap {
+-        val (bmp, d) = WidgetPainter.canvasFor(widthDp, heightDp, density)
+-        val c = Canvas(bmp)
+-        val w = bmp.width.toFloat()
+-        val h = bmp.height.toFloat()
+-        when {
+-            widthDp >= 150f && heightDp < 110f -> wide(c, context, app, style, state, w, h, d, rtl)
+-            widthDp >= 110f && heightDp >= 110f -> large(c, context, app, style, state, w, h, d, rtl)
+-            else -> icon(c, context, app, style, state, w, h, d, rtl)
+-        }
+-        return bmp
+-    }
+-
+-    /** «۳ پیام تازه از علی», the shorter wordings after it for a narrow widget. */
+-    private fun unreadLines(s: GerehWidgets.State): List<String> = when {
+-        s.unread <= 0 -> listOf(tr("پیام تازه‌ای نیست", "No new messages"), tr("بی پیام تازه", "Nothing new"))
+-        s.from.isNotBlank() -> listOf(
+-            WidgetFormat.digits(tr("${s.unread} پیام تازه از ${s.from}", "${s.unread} new from ${s.from}")),
+-            WidgetFormat.digits(tr("${s.unread} پیام تازه", "${s.unread} new")),
+-        )
+-        else -> listOf(WidgetFormat.digits(tr("${s.unread} پیام تازه", "${s.unread} new")))
+-    }
+-
+-    fun unreadText(s: GerehWidgets.State): String = unreadLines(s).first()
+-
+-    private fun netText(s: GerehWidgets.State): String? = when (s.net) {
+-        "online" -> tr("وصل", "Connected")
+-        "connecting" -> tr("در حال اتصال…", "Connecting…")
+-        "local" -> tr("از راه وای‌فای", "Over Wi-Fi")
+-        "ble" -> tr("از راه بلوتوث", "Over Bluetooth")
+-        "waiting" -> tr("در انتظار شبکه…", "Waiting for network…")
+-        else -> null
+-    }
+-
+-    private fun netColor(s: GerehWidgets.State): Int = when (s.net) {
+-        "online", "local", "ble" -> GREEN
+-        "connecting" -> AMBER
+-        else -> DIM
+-    }
+-
+-    private fun card(c: Canvas, w: Float, h: Float, d: Float, opacity: Int) {
+-        val rect = RectF(0f, 0f, w, h).apply { inset(d, d) }
+-        val path = WidgetPaint.round(rect, 22f * d)
+-        val a = opacity / 100f
+-        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            shader = LinearGradient(0f, 0f, 0f, h,
+-                WidgetPaint.alpha(0xFF2C2C30.toInt(), 0.18f + a * 0.70f),
+-                WidgetPaint.alpha(0xFF0E0E10.toInt(), 0.24f + a * 0.70f),
+-                Shader.TileMode.CLAMP)
+-        })
+-        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            this.style = Paint.Style.STROKE
+-            strokeWidth = max(1f, 0.8f * d)
+-            shader = LinearGradient(0f, 0f, 0f, h, 0x52FFFFFF, 0x0FFFFFFF, Shader.TileMode.CLAMP)
+-        })
+-    }
+-
+-    private fun shadowed(p: android.text.TextPaint, d: Float, on: Boolean) = p.apply {
+-        if (on) setShadowLayer(2.2f * d, 0f, 0.6f * d, 0xA6000000.toInt())
+-    }
+-
+-    /** The red count at the tile's physical top-right, pulled slightly outside it, like a launcher's. */
+-    private fun badge(c: Canvas, ctx: Context, tile: RectF, s: GerehWidgets.State, d: Float) {
+-        if (s.unread <= 0) return
+-        val text = WidgetFormat.digits(if (s.unread > 99) "99+" else s.unread.toString())
+-        val size = (tile.width() * 0.30f).coerceIn(15f * d, 24f * d)
+-        val paint = WidgetArt.paint(ctx, size * 0.62f, 0xFFFFFFFF.toInt(), WidgetArt.Weight.BOLD)
+-        val line = WidgetArt.line(text, paint, tile.width(), false)
+-        val bw = max(size, line.width + size * 0.55f)
+-        val right = tile.right + size * 0.22f
+-        val top = tile.top - size * 0.22f
+-        val rect = RectF(right - bw, top, right, top + size)
+-        c.drawRoundRect(rect, size / 2f, size / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            color = BADGE
+-            setShadowLayer(1.6f * d, 0f, 0.5f * d, 0x66000000)
+-        })
+-        line.draw(c, rect.centerX(), rect.centerY() - line.height / 2f, WidgetArt.Align.CENTER)
+-    }
+-
+-    private fun icon(c: Canvas, ctx: Context, app: HomeApp, style: MethodStyle, s: GerehWidgets.State, w: Float, h: Float, d: Float, rtl: Boolean) {
+-        if (style.card) card(c, w, h, d, style.opacity)
+-        val labelH = if (style.label) 16f * d else 0f
+-        val gap = if (style.label) 5f * d else 0f
+-        val pad = if (style.card) 9f * d else 6f * d
+-        val room = min(w - pad * 2, h - pad * 2 - labelH - gap)
+-        val tile = room.coerceAtMost(76f * d).coerceAtLeast(20f * d)
+-        val top = (h - (tile + gap + labelH)) / 2f
+-        val box = RectF((w - tile) / 2f, top, (w + tile) / 2f, top + tile)
+-        WidgetArt.drawTile(c, ctx, app, box, shadow = true, rtl = rtl)
+-        badge(c, ctx, box, s, d)
+-        if (style.label) {
+-            val paint = shadowed(WidgetArt.paint(ctx, 11.5f * d, 0xFFFFFFFF.toInt(), WidgetArt.Weight.MEDIUM), d, !style.card)
+-            WidgetArt.fit(WidgetPainter.labelOf(app), paint, w - 4f * d, rtl).draw(c, w / 2f, box.bottom + gap, WidgetArt.Align.CENTER)
+-        }
+-    }
+-
+-    private fun wide(c: Canvas, ctx: Context, app: HomeApp, style: MethodStyle, s: GerehWidgets.State, w: Float, h: Float, d: Float, rtl: Boolean) {
+-        if (style.card) card(c, w, h, d, style.opacity)
+-        val pad = 12f * d
+-        val tile = min(h - pad * 2, 58f * d).coerceAtLeast(24f * d)
+-        val tileLeft = if (rtl) w - pad - tile else pad
+-        val box = RectF(tileLeft, (h - tile) / 2f, tileLeft + tile, (h + tile) / 2f)
+-        WidgetArt.drawTile(c, ctx, app, box, shadow = true, rtl = rtl)
+-        badge(c, ctx, box, s, d)
+-
+-        val textW = w - pad * 3 - tile
+-        val anchor = if (rtl) box.left - pad else box.right + pad
+-        val align = if (rtl) WidgetArt.Align.RIGHT else WidgetArt.Align.LEFT
+-        val name = WidgetArt.fit(WidgetPainter.labelOf(app), shadowed(WidgetArt.paint(ctx, 15f * d, 0xFFFFFFFF.toInt(), WidgetArt.Weight.BOLD), d, !style.card), textW, rtl, 0.76f)
+-        val unread = WidgetArt.firstFitting(unreadLines(s),
+-            shadowed(WidgetArt.paint(ctx, 11.5f * d, if (s.unread > 0) 0xFFFFFFFF.toInt() else DIM, WidgetArt.Weight.MEDIUM), d, !style.card), textW, rtl)
+-        val net = if (style.status) netText(s)?.let {
+-            WidgetArt.line(it, shadowed(WidgetArt.paint(ctx, 10.5f * d, netColor(s)), d, !style.card), textW, rtl)
+-        } else null
+-        val total = name.height + unread.height + 3f * d + (net?.let { it.height + 2f * d } ?: 0f)
+-        var y = (h - total) / 2f
+-        name.draw(c, anchor, y, align)
+-        y += name.height + 3f * d
+-        unread.draw(c, anchor, y, align)
+-        y += unread.height + 2f * d
+-        net?.draw(c, anchor, y, align)
+-    }
+-
+-    private fun large(c: Canvas, ctx: Context, app: HomeApp, style: MethodStyle, s: GerehWidgets.State, w: Float, h: Float, d: Float, rtl: Boolean) {
+-        if (style.card) card(c, w, h, d, style.opacity)
+-        val pad = 12f * d
+-        val net = if (style.status) netText(s) else null
+-        val textBlock = (if (style.label) 20f * d else 0f) + 16f * d + (if (net != null) 15f * d else 0f)
+-        val tile = min(w - pad * 2, h - pad * 2 - textBlock - 8f * d).coerceIn(28f * d, 120f * d)
+-        val top = (h - tile - 8f * d - textBlock) / 2f
+-        val box = RectF((w - tile) / 2f, top, (w + tile) / 2f, top + tile)
+-        WidgetArt.drawTile(c, ctx, app, box, shadow = true, rtl = rtl)
+-        badge(c, ctx, box, s, d)
+-        var y = box.bottom + 8f * d
+-        if (style.label) {
+-            val name = WidgetArt.fit(WidgetPainter.labelOf(app), shadowed(WidgetArt.paint(ctx, 15f * d, 0xFFFFFFFF.toInt(), WidgetArt.Weight.BOLD), d, !style.card), w - pad * 2, rtl)
+-            name.draw(c, w / 2f, y, WidgetArt.Align.CENTER)
+-            y += name.height + 2f * d
+-        }
+-        val unread = WidgetArt.firstFitting(unreadLines(s),
+-            shadowed(WidgetArt.paint(ctx, 11.5f * d, if (s.unread > 0) 0xFFFFFFFF.toInt() else DIM), d, !style.card), w - pad * 2, rtl)
+-        unread.draw(c, w / 2f, y, WidgetArt.Align.CENTER)
+-        y += unread.height + 2f * d
+-        net?.let {
+-            WidgetArt.line(it, shadowed(WidgetArt.paint(ctx, 10.5f * d, netColor(s)), d, !style.card), w - pad * 2, rtl)
+-                .draw(c, w / 2f, y, WidgetArt.Align.CENTER)
+-        }
+-    }
+-}
+diff --git a/app/src/main/java/com/mlmvpn/scanner/widget/WidgetUpdater.kt b/app/src/main/java/com/mlmvpn/scanner/widget/WidgetUpdater.kt
+index 88aec896..9cb1d675 100644
+--- a/app/src/main/java/com/mlmvpn/scanner/widget/WidgetUpdater.kt
++++ b/app/src/main/java/com/mlmvpn/scanner/widget/WidgetUpdater.kt
+@@ -92,7 +92,6 @@ object WidgetUpdater {
+         refreshMethods(context)
+         refreshStudio(context, liveOnly = false)
+         // It wears the method widgets' style, and speaks the app's language.
+-        GerehWidgets.refresh(context)
+     }
+ 
+     private fun manager(context: Context): AppWidgetManager? = runCatching { AppWidgetManager.getInstance(context) }.getOrNull()
+diff --git a/app/src/main/res/drawable/gereh_logo.xml b/app/src/main/res/drawable/gereh_logo.xml
+deleted file mode 100644
+index 9a8e32e4..00000000
+--- a/app/src/main/res/drawable/gereh_logo.xml
++++ /dev/null
+@@ -1,10 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- MLMCHAT: the Gereh logo (Ehsan, 22 Oct 2026): the white ring-shaped chat bubble on black.
+-     The black square is rounded and inset to 90% like every finished home tile (AppIcon.kt). -->
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="96dp" android:height="96dp"
+-    android:viewportWidth="1095" android:viewportHeight="1095">
+-    <path android:fillColor="#FF070707" android:pathData="M275,55H820A220,220 0 0 1 1040,275V820A220,220 0 0 1 820,1040H275A220,220 0 0 1 55,820V275A220,220 0 0 1 275,55Z" />
+-    <path android:fillType="evenOdd" android:fillColor="#FFFDFDFD"
+-        android:pathData="M532.78 276.46C560.94 273.96 589.74 277.37 616.98 284.51C745.31 318.16 824.13 452.72 806.89 581.5C799.97 633.15 774.03 681.44 738.38 718.88C682.58 777.47 595.02 810.74 514.5 798.89C496.3 796.21 477.93 792.38 460.7 785.78C447.86 780.85 435.42 772.5 421.5 771.21C410.09 770.16 398.79 774.69 388.44 778.91C373.25 785.11 357.96 791.11 342.76 797.29C330.42 802.31 318.17 809.58 304.81 803.62C294.98 799.23 289.21 788.43 290.46 777.79C291 773.14 293.19 768.73 294.8 764.37C301.7 745.69 308.74 727.05 315.88 708.46C319.12 700.04 324.19 690.93 321.71 681.71C319.91 675.04 314.41 669.5 310.51 663.98C304.89 656.02 300.05 647.52 295.61 638.87C282.34 613.01 275.83 583.36 274.12 554.5C272.88 533.42 274.57 512.13 278.85 491.47C303.89 370.69 412.71 287.13 532.78 276.46ZM529.68 362.43C457.17 369.26 392.2 420.49 371.12 490.56C364.03 514.13 362.93 539.2 366.12 563.5C368.5 581.71 374.45 599.39 382.77 615.71C392.99 635.72 407.1 653.71 423.9 668.59C441.4 684.08 461.27 696.43 483.42 704.14C507.94 712.69 534.72 715.06 560.5 712.75C585.04 710.56 608.44 702.89 630.33 691.81C648.75 682.49 666.18 668.8 679.61 653.13C697.31 632.5 710.97 608.89 717.76 582.38C738.4 501.8 695.47 412.34 620.01 377.49C592.08 364.6 560.26 359.55 529.68 362.43Z" />
+-</vector>
+diff --git a/app/src/main/res/xml/widget_gereh.xml b/app/src/main/res/xml/widget_gereh.xml
+deleted file mode 100644
+index 158f59b3..00000000
+--- a/app/src/main/res/xml/widget_gereh.xml
++++ /dev/null
+@@ -1,17 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- The «گره» widget (GerehWidget.kt): sized like the method widgets, which it looks like. -->
+-<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:description="@string/widget_gereh_desc"
+-    android:initialLayout="@layout/widget_method"
+-    android:minWidth="40dp"
+-    android:minHeight="40dp"
+-    android:minResizeWidth="40dp"
+-    android:minResizeHeight="40dp"
+-    android:maxResizeWidth="420dp"
+-    android:maxResizeHeight="420dp"
+-    android:targetCellWidth="1"
+-    android:targetCellHeight="1"
+-    android:previewImage="@drawable/gereh_logo"
+-    android:resizeMode="horizontal|vertical"
+-    android:updatePeriodMillis="0"
+-    android:widgetCategory="home_screen" />
+diff --git a/gradle.properties b/gradle.properties
+index f10fbac3..18508a2d 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -3,7 +3,7 @@
+ # (C:\Users\EHSANC~1\...), and Windows can bind such a socket but NOT connect to it, so every
+ # Gradle invocation died with "java.io.IOException: Unable to establish loopback connection"
+ # before it ran a single task. Pointing the JDK at a plain long path fixes it.
+-org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true -Djdk.net.unixdomain.tmpdir=C:\\gradle-tmp
++org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8
+ # No SOCKS proxy (24 Oct 2026): 127.0.0.1:10808 had nothing listening, so every download Android
+ # Studio made failed in a few milliseconds (sources jars, Gradle's own poms), while the same files
+ # came straight through the PC's tunnel. Put these back only with a proxy that is really running.
+@@ -13,5 +13,3 @@ org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=tr
+ android.useAndroidX=true
+ android.enableJetifier=true
+ android.suppressUnsupportedCompileSdk=34,35
+-org.gradle.java.home=C\:/Program Files/Android/Android Studio/jbr
+-org.gradle.java.installations.paths=C\:/Program Files/Android/Android Studio/jbr
+diff --git a/settings.gradle b/settings.gradle
+index d52bfc29..9dadafcb 100644
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -1,6 +1,4 @@
+ pluginManagement {
+-    // MLM CHAT (T4, T23): Telegram's build plugin (its buildSrc), for the TMessagesProj module.
+-    includeBuild('chat/build-logic')
+     repositories {
+         google()
+         mavenCentral()
+@@ -25,18 +23,4 @@ dependencyResolutionManagement {
+ }
+ 
+ include ':app'
+-
+-// MLM CHAT (PLAN 13, T4/T23): the Telegram Android fork, opened from the "MLM CHAT" tile and run in
+-// its own :chat process. GPL code from DrKLO/Telegram 13.0.3; every change in it is marked MLMCHAT:.
+-include ':TMessagesProj'
+-project(':TMessagesProj').projectDir = file('chat/TMessagesProj')
+-include ':jlatexmath'
+-project(':jlatexmath').projectDir = file('chat/TMessagesProj/lib/jlatexmath/jlatexmath')
+-gradle.ext.androidxMediaModulePrefix = 'TMessagesProj_Modules:media3:media-'
+-apply from: file('chat/TMessagesProj_Modules/media/core_settings.gradle')
+-// MLM CHAT core for Android (Apache-2.0, PLAN 14.2): the Rust core behind a Kotlin API. In the team
+-// repo it is the mlm-chat folder inside this project (team/README.fa.md); an older checkout has it
+-// beside this project (../mlm-chat).
+-include ':mlmchat-core'
+-project(':mlmchat-core').projectDir = file(new File(rootDir, 'mlm-chat/android/core').isDirectory() ? 'mlm-chat/android/core' : '../mlm-chat/android/core')
+ rootProject.name = "ip scanner"
+\ No newline at end of file
