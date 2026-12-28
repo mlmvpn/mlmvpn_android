@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Stage 1: make the fork buildable without Gereh (arm64 only). Run from the repo root in CI."""
-import hashlib, json, os, subprocess, urllib.request
+"""Stage 1: make the fork buildable without Gereh (all CPU types). Run from the repo root in CI."""
+import hashlib, io, json, os, subprocess, urllib.request, zipfile
 
 SOURCE = "c56b89f7"    # original 1.2.45 source commit
 BINARIES = "87961aa3"  # newest commit that still carries the native cores (1.2.36)
@@ -22,7 +22,7 @@ for path in git("diff", "--diff-filter=D", "--name-only", SOURCE, "HEAD", "--", 
 # 2. native cores from history
 paths = ["app/libs/libv2ray.aar", "app/libs/psiphontunnel-2.0.39-ns.aar",
          "app/src/main/assets/geoip.dat", "app/src/main/assets/geosite.dat"]
-paths += git("ls-tree", "-r", "--name-only", BINARIES, "app/src/main/jniLibs/arm64-v8a").decode().splitlines()
+paths += git("ls-tree", "-r", "--name-only", BINARIES, "app/src/main/jniLibs").decode().splitlines()
 pointers = {}
 for path in paths:
     data = git("cat-file", "blob", f"{BINARIES}:{path}")
@@ -53,3 +53,31 @@ for path, pointer in pointers.items():
 # 4. remove Gereh and fix build settings
 subprocess.check_call(["git", "apply", "--whitespace=nowarn", "tools/remove-gereh.patch"])
 print("Gereh removed")
+
+# 5. Windscribe libraries: official binaries, pinned by the checksums in third_party/windscribe
+def fetch(url, sha256=None):
+    data = urllib.request.urlopen(url, timeout=600).read()
+    if sha256 and hashlib.sha256(data).hexdigest() != sha256:
+        raise SystemExit(f"checksum mismatch: {url}")
+    return data
+
+write("app/libs/wsnet.aar", fetch(
+    "https://raw.githubusercontent.com/Windscribe/Android-App/2c585dd5979ba93655853d56d849ed8ad2c964cb/base/src/main/libs/wsnet.aar",
+    "5b0145d526aa10f6b7ec094639bfc8dc2f187d76d1b70915cf4da4802b822f11"))
+apk = zipfile.ZipFile(io.BytesIO(fetch(
+    "https://github.com/Windscribe/Android-App/releases/download/v4.3/mobile.apk",
+    "2f763a5f9af3cbdcd551a72bf34d373ce7f71a99a796856b863f95ad39ed76cc")))
+for abi in ("arm64-v8a", "armeabi-v7a"):
+    write(f"app/src/main/jniLibs/{abi}/libwsproxy.so", apk.read(f"lib/{abi}/libwg-go.so"))
+
+# 6. package every CPU type, one APK each plus a universal one
+def replace(path, old, new):
+    with open(path, "rb") as f:
+        text = f.read()
+    if old not in text:
+        raise SystemExit(f"expected text not found in {path}: {old}")
+    write(path, text.replace(old, new))
+
+replace("app/build.gradle", b"abiFilters 'arm64-v8a', 'armeabi-v7a'", b"abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'")
+replace("app/build.gradle", b"include 'arm64-v8a', 'armeabi-v7a'", b"include 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'")
+print("done")

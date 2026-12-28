@@ -31,15 +31,35 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          gradle :app:assembleDebug -PmlmQuick --stacktrace --continue 2>&1 | tee -a build.log
+          gradle :app:assembleDebug --stacktrace --continue 2>&1 | tee -a build.log
       - name: Report errors
         if: failure()
         run: python3 tools/report.py
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: azadrah-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: azadrah-arm64
+          path: app/build/outputs/apk/debug/*-arm64-v8a-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: azadrah-arm32
+          path: app/build/outputs/apk/debug/*-armeabi-v7a-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: azadrah-x86
+          path: app/build/outputs/apk/debug/*-x86-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: azadrah-x86_64
+          path: app/build/outputs/apk/debug/*-x86_64-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: azadrah-universal
+          path: app/build/outputs/apk/debug/*-universal-debug.apk
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
