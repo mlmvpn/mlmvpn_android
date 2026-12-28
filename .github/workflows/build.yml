@@ -15,22 +15,26 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.13"
       - name: Keep the same test signing key between builds
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: debug-keystore-v1
+      # Must run before Gradle: it removes the Windows Java path in gradle.properties.
       - name: Prepare sources and cores
         run: |
           set -o pipefail
           python3 tools/prepare.py 2>&1 | tee build.log
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
       - name: Build
         run: |
           set -o pipefail
-          gradle :app:assembleDebug -PmlmQuick --stacktrace 2>&1 | tee -a build.log
+          gradle :app:assembleDebug -PmlmQuick --stacktrace --continue 2>&1 | tee -a build.log
+      - name: Report errors
+        if: failure()
+        run: python3 tools/report.py
       - uses: actions/upload-artifact@v4
         if: success()
         with:
